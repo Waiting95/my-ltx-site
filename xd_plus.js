@@ -33,7 +33,7 @@
     WAITERS.push(cb);
     if (LOADING) return;
     LOADING = true;
-    fetch('data/movies.json')
+    fetch('data/movies.app.json')
       .then(function (r) { return r.json(); })
       .then(function (d) {
         DATA = d;

@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Build the compact browser payload from canonical data/movies.json.
+
+The canonical snapshot keeps every field from the upstream dataset. The
+browser does not need upstream-only cache/bookkeeping fields and recomputes
+derived fields (link/linkPending/linkType/size/score) while booting, so we
+omit those duplicates from data/movies.app.json to reduce transfer and parse
+time. No records or download links are removed.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SOURCE = ROOT / "data" / "movies.json"
+TARGET = ROOT / "data" / "movies.app.json"
+
+# Fields consumed by the page after its boot-time normalisation step.
+KEEP_FIELDS = (
+    "code",
+    "title",
+    "title_zh",
+    "actors",
+    "maker",
+    "genres",
+    "date",
+    "added_at",
+    "pending",
+    "score",
+    "votes",
+    "cover",
+    "shot",
+    "subtitle",
+    "url",
+    "links",
+    "director",
+    "series",
+    "missing",
+    "waiting",
+)
+
+
+def build(source: Path) -> tuple[bytes, dict]:
+    obj = json.loads(source.read_text(encoding="utf-8"))
+    items = obj["items"]
+    projected = [{key: item[key] for key in KEEP_FIELDS if key in item} for item in items]
+
+    # These invariants guard against accidentally dropping records or links.
+    if len(projected) != len(items):
+        raise SystemExit("item count changed while building runtime data")
+    count_in = sum(len(item.get("links") or []) for item in items)
+    count_out = sum(len(item.get("links") or []) for item in projected)
+    if count_in != count_out:
+        raise SystemExit(f"link count changed: {count_in} -> {count_out}")
+    if any(not item.get("links") for item in projected):
+        raise SystemExit("a record without links reached the runtime payload")
+
+    out = dict(obj)
+    out["items"] = projected
+    raw = json.dumps(out, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    stats = {
+        "source_bytes": source.stat().st_size,
+        "runtime_bytes": len(raw),
+        "items": len(projected),
+        "link_entries": count_out,
+        "sha256": hashlib.sha256(raw).hexdigest(),
+    }
+    return raw, stats
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--check", action="store_true", help="verify target is up to date without writing")
+    args = parser.parse_args()
+    raw, stats = build(SOURCE)
+    print(json.dumps(stats, ensure_ascii=False))
+    if args.check:
+        if not TARGET.exists() or TARGET.read_bytes() != raw:
+            raise SystemExit("data/movies.app.json is not up to date")
+        return
+    TARGET.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".movies.app.", suffix=".tmp", dir=TARGET.parent)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(raw)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, TARGET)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+if __name__ == "__main__":
+    main()
