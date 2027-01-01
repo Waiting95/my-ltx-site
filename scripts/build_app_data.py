@@ -100,6 +100,11 @@ def build(source: Path) -> tuple[bytes, dict]:
 
     out = dict(obj)
     out["items"] = projected
+    # The source timestamp does not change when only derived cover URLs/crops
+    # change. A content fingerprint lets already-cached browsers invalidate
+    # their IndexedDB copy and pick up this rebuilt runtime payload.
+    fingerprint_input = json.dumps(out, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    out["runtime_version"] = hashlib.sha256(fingerprint_input).hexdigest()[:16]
     raw = json.dumps(out, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     stats = {
         "source_bytes": source.stat().st_size,
