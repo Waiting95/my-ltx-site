@@ -1,0 +1,7 @@
+name = "ltx-sync-dispatch"
+main = "worker.js"
+compatibility_date = "2027-01-01"
+workers_dev = true
+
+[triggers]
+crons = ["*/30 * * * *"]
