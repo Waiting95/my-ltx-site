@@ -1,40 +1,75 @@
-name: Schedule diagnostics only
+name: Sync LTX data from upstream
 
 on:
+  # Poll the public upstream catalogue twice an hour. Cloudflare Pages deploys
+  # main automatically after a data commit, so this workflow never deploys.
   schedule:
     - cron: '*/30 * * * *'
   workflow_dispatch: {}
 
-# Diagnostics only: no checkout, crawling, data writes, or deployment.
-permissions: {}
+permissions:
+  contents: write
 
 concurrency:
-  group: schedule-diagnostics
+  group: sync-msinc-ltx-data
   cancel-in-progress: false
 
 jobs:
-  diagnose:
+  sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 25
     steps:
-      - name: Print trigger and UTC time
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Fetch and validate upstream snapshot
+        id: sync
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          SCHEDULE: ${{ github.event.schedule }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python scripts/sync_msinc.py
+
+      - name: Check for changed files
+        id: changes
         run: |
-          printf 'UTC time: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          printf 'Trigger: %s\nSchedule: %s\nRun ID: %s\nAttempt: %s\n' "$EVENT_NAME" "$SCHEDULE" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
-      - name: Report status
-        if: always()
+          git status --short
+          if git diff --quiet -- data/movies.json data/movies.app.json data/app img/pack/covers; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "No data change; nothing to commit."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            git diff --stat
+          fi
+
+      - name: Commit and push data update
+        if: steps.changes.outputs.changed == 'true'
         env:
-          JOB_STATUS: ${{ job.status }}
-          EVENT_NAME: ${{ github.event_name }}
+          SOURCE_COMMIT: ${{ steps.sync.outputs.source_commit }}
+          UPDATED_AT: ${{ steps.sync.outputs.updated_at }}
         run: |
-          printf 'Job status: %s\n' "$JOB_STATUS"
-          {
-            printf '## Schedule diagnostics\n\n'
-            printf -- '- UTC time: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-            printf -- '- Trigger: %s\n- Status: %s\n' "$EVENT_NAME" "$JOB_STATUS"
-            printf -- '- Crawling, data commits, and deployments: disabled\n'
-            printf '\nOnly a run with Trigger: schedule verifies scheduled execution.\n'
-          } >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- data/movies.json data/movies.app.json data/app img/pack/covers
+          git diff --cached --check
+          git commit -m "chore(sync): refresh LTX data snapshot" \
+            -m "Upstream: msinc1228/my-ltx-hub@${SOURCE_COMMIT}" \
+            -m "Snapshot: ${UPDATED_AT}"
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then
+              echo "Pushed data update (attempt ${attempt})."
+              exit 0
+            fi
+            echo "Push rejected; refreshing main before retry ${attempt}."
+            git fetch origin main
+            git rebase origin/main || { git rebase --abort || true; exit 1; }
+            sleep $((attempt * 5))
+          done
+          echo "Unable to push data update after 3 attempts" >&2
+          exit 1
