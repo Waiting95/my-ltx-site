@@ -15,6 +15,7 @@ import json
 import math
 import os
 import tempfile
+import urllib.parse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -47,11 +48,36 @@ KEEP_FIELDS = (
     "waiting",
 )
 
+# These hosts are known to block direct hotlinking from some regions. Their
+# images are already available through our /api/img allow-list, so route the
+# runtime value through that proxy and use the portrait crop there.
+PROXY_COVER_HOSTS = {
+    "c0.jdbstatic.com", "c1.jdbstatic.com", "c2.jdbstatic.com",
+    "c3.jdbstatic.com", "c4.jdbstatic.com", "c5.jdbstatic.com",
+    "pic.duga.jp",
+}
+
+
+def runtime_cover(url: str) -> str:
+    if not url or url.startswith("/"):
+        return url
+    try:
+        parsed = urllib.parse.urlsplit(url)
+    except ValueError:
+        return url
+    if parsed.scheme in ("http", "https") and parsed.hostname in PROXY_COVER_HOSTS:
+        return "/api/img?w=360&h=500&u=" + urllib.parse.quote(url, safe="")
+    return url
+
 
 def build(source: Path) -> tuple[bytes, dict]:
     obj = json.loads(source.read_text(encoding="utf-8"))
     items = obj["items"]
-    projected = [{key: item[key] for key in KEEP_FIELDS if key in item} for item in items]
+    projected = []
+    for item in items:
+        projected.append({key: item[key] for key in KEEP_FIELDS if key in item})
+        if projected[-1].get("cover"):
+            projected[-1]["cover"] = runtime_cover(projected[-1]["cover"])
 
     # These invariants guard against accidentally dropping records or links.
     if len(projected) != len(items):
