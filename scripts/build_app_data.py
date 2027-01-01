@@ -59,14 +59,23 @@ PROXY_COVER_HOSTS = {
 
 
 def runtime_cover(url: str) -> str:
-    if not url or url.startswith("/"):
+    if not url:
+        return url
+    if url.startswith("/api/img?"):
+        # Wide package jackets are a front+back spread. The proxy must crop
+        # from the right to keep the portrait front cover rather than the
+        # centre spine/back cover that wsrv returns with its default gravity.
+        if not any(part.split("=", 1)[0] == "a" for part in url.split("?", 1)[1].split("&")):
+            return url + "&a=right"
+        return url
+    if url.startswith("/"):
         return url
     try:
         parsed = urllib.parse.urlsplit(url)
     except ValueError:
         return url
     if parsed.scheme in ("http", "https") and parsed.hostname in PROXY_COVER_HOSTS:
-        return "/api/img?w=360&h=500&u=" + urllib.parse.quote(url, safe="")
+        return "/api/img?w=360&h=500&a=right&u=" + urllib.parse.quote(url, safe="")
     return url
 
 

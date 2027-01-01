@@ -45,6 +45,7 @@ export async function onRequestGet({ request }) {
 
   const w = url.searchParams.get('w');
   const h = url.searchParams.get('h');
+  const alignment = url.searchParams.get('a') || '';
 
   const isJavbus = /(^|\.)javbus\.com$/i.test(host);
   const isMgstage = /(^|\.)mgstage\.com$/i.test(host);
@@ -58,6 +59,11 @@ export async function onRequestGet({ request }) {
     const q = new URLSearchParams({ w, output: 'webp', q: '80', url: target });
     if (h) q.set('h', h);
     if (h) q.set('fit', 'cover');
+    // Optional gravity for cover art: "right" keeps the portrait front cover
+    // from a wide front+back jacket instead of centring on the spine.
+    if (['top', 'bottom', 'left', 'right', 'center', 'attention', 'entropy', 'face'].includes(alignment)) {
+      q.set('a', alignment);
+    }
     tries.push('https://wsrv.nl/?' + q.toString());
   }
   tries.push(target);
