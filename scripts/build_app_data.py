@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import tempfile
 from pathlib import Path
@@ -19,6 +20,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = ROOT / "data" / "movies.json"
 TARGET = ROOT / "data" / "movies.app.json"
+CHUNK_DIR = ROOT / "data" / "app"
+CHUNK_COUNT = 4
 
 # Fields consumed by the page after its boot-time normalisation step.
 KEEP_FIELDS = (
@@ -94,6 +97,29 @@ def main() -> None:
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
+
+    # Split on raw UTF-8 byte boundaries. Concatenating the parts reconstructs
+    # the exact JSON document; each part is independently compressible/cacheable
+    # and can be downloaded concurrently by the browser.
+    CHUNK_DIR.mkdir(parents=True, exist_ok=True)
+    chunk_size = math.ceil(len(raw) / CHUNK_COUNT)
+    for index in range(CHUNK_COUNT):
+        part = raw[index * chunk_size:(index + 1) * chunk_size]
+        target = CHUNK_DIR / f"{index:02d}.json"
+        fd, tmp = tempfile.mkstemp(prefix=".chunk.", suffix=".tmp", dir=CHUNK_DIR)
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(part)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp, target)
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+        print(json.dumps({"chunk": target.name, "bytes": len(part), "sha256": hashlib.sha256(part).hexdigest()}))
+    reconstructed = b"".join((CHUNK_DIR / f"{index:02d}.json").read_bytes() for index in range(CHUNK_COUNT))
+    if reconstructed != raw:
+        raise SystemExit("chunk reconstruction mismatch")
 
 
 if __name__ == "__main__":
