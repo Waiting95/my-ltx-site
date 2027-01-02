@@ -542,12 +542,19 @@ def main(argv: list[str] | None = None) -> int:
         # rejects a single asset above 25 MiB, and the expanded catalogue is now
         # larger than that. The browser runtime is still emitted uncompressed
         # by build_app_data.py below; this canonical file is for the workflow.
-        compressed = gzip.compress(upstream["raw"], compresslevel=9, mtime=0)
-        if upstream["raw"] != current_bytes:
-            log("upstream data changed; refreshing data/movies.json.gz")
+        if upstream["raw"] != current_bytes or not CANONICAL.is_file():
+            # Only re-encode when the logical JSON changed (or when migrating
+            # from the legacy raw file). Recompressing an unchanged snapshot
+            # can differ across zlib builds and would create pointless commits.
+            atomic_write(
+                CANONICAL, gzip.compress(upstream["raw"], compresslevel=9, mtime=0)
+            )
+            if upstream["raw"] != current_bytes:
+                log("upstream data changed; refreshed data/movies.json.gz")
+            else:
+                log("stored canonical snapshot as data/movies.json.gz")
         else:
-            log("upstream snapshot already matches; keeping canonical gzip current")
-        atomic_write(CANONICAL, compressed)
+            log("upstream snapshot already matches; canonical gzip left untouched")
         if LEGACY_CANONICAL.exists():
             LEGACY_CANONICAL.unlink()
             log("removed obsolete uncompressed data/movies.json from the working tree")
