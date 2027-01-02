@@ -5,6 +5,9 @@
 /detail.html
   Cache-Control: public, max-age=0, must-revalidate
 
+/detail
+  Cache-Control: public, max-age=0, must-revalidate
+
 /movie/*
   Cache-Control: public, max-age=0, must-revalidate
 
