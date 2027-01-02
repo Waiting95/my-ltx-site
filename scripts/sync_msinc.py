@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import hashlib
+import io
 import json
 import os
 import re
@@ -34,7 +35,10 @@ COVER_URL_PREFIX = "/img/pack/covers/"
 
 UPSTREAM_REPO = "msinc1228/my-ltx-hub"
 UPSTREAM_BRANCH = "main"
-UPSTREAM_DATA_PATH = "data/movies.json"
+# Upstream stopped publishing the uncompressed JSON (Pages size limits), then
+# switched to a tracked gzip snapshot. Prefer gzip but keep accepting legacy
+# raw JSON so a transient migration cannot break the schedule.
+UPSTREAM_DATA_PATHS = ("data/movies.json.gz", "data/movies.json")
 API = "https://api.github.com"
 RAW = "https://raw.githubusercontent.com"
 USER_AGENT = "my-ltx-site-sync/1.0"
@@ -290,14 +294,36 @@ def validate_cover_paths(local_covers: set[str]) -> None:
             raise SyncError(f"unsafe local cover filename: {name!r}")
 
 
+def decompress_gzip_bounded(payload: bytes, label: str) -> bytes:
+    """Expand a verified gzip blob with a hard limit on decompressed size."""
+    chunks: list[bytes] = []
+    total = 0
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(payload)) as stream:
+            while True:
+                chunk = stream.read(256 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_CANDIDATE_BYTES:
+                    raise SyncError(
+                        f"{label} expands beyond the {MAX_CANDIDATE_BYTES} byte limit"
+                    )
+                chunks.append(chunk)
+    except SyncError:
+        raise
+    except (OSError, EOFError) as exc:
+        raise SyncError(f"{label} is not a valid gzip file: {exc}") from exc
+    return b"".join(chunks)
+
+
 def fetch_upstream(token: str | None) -> dict:
-    query = urllib.parse.urlencode(
-        {"path": UPSTREAM_DATA_PATH, "sha": UPSTREAM_BRANCH, "per_page": 1}
+    branch = github_api(
+        f"/repos/{UPSTREAM_REPO}/branches/{UPSTREAM_BRANCH}", token
     )
-    commits = github_api(f"/repos/{UPSTREAM_REPO}/commits?{query}", token)
-    if not isinstance(commits, list) or not commits:
-        raise SyncError(f"no commits found for {UPSTREAM_REPO}/{UPSTREAM_DATA_PATH}")
-    commit = commits[0]
+    if not isinstance(branch, dict) or not isinstance(branch.get("commit"), dict):
+        raise SyncError(f"cannot read {UPSTREAM_REPO}/{UPSTREAM_BRANCH}")
+    commit = branch["commit"]
     commit_sha = commit.get("sha")
     if not isinstance(commit_sha, str) or not SHA_RE.fullmatch(commit_sha):
         raise SyncError("GitHub API returned an invalid source commit SHA")
@@ -316,35 +342,53 @@ def fetch_upstream(token: str | None) -> dict:
         for entry in entries
         if isinstance(entry, dict) and isinstance(entry.get("path"), str)
     }
-    data_entry = files.get(UPSTREAM_DATA_PATH)
-    if not data_entry or data_entry.get("type") != "blob":
-        raise SyncError(f"upstream tree has no {UPSTREAM_DATA_PATH} blob")
+    data_path = next(
+        (
+            path
+            for path in UPSTREAM_DATA_PATHS
+            if files.get(path, {}).get("type") == "blob"
+        ),
+        None,
+    )
+    if data_path is None:
+        raise SyncError(
+            "upstream tree has no data snapshot blob "
+            f"(looked for {', '.join(UPSTREAM_DATA_PATHS)})"
+        )
+    data_entry = files[data_path]
     expected_size = data_entry.get("size")
     if not isinstance(expected_size, int) or expected_size > MAX_CANDIDATE_BYTES:
-        raise SyncError("upstream movies.json has an invalid size")
+        raise SyncError(f"upstream {data_path} has an invalid size")
 
     url = (
         f"{RAW}/{UPSTREAM_REPO}/{commit_sha}/"
-        + urllib.parse.quote(UPSTREAM_DATA_PATH, safe="/")
+        + urllib.parse.quote(data_path, safe="/")
     )
     log(
-        f"downloading {UPSTREAM_REPO}@{commit_sha[:12]} {UPSTREAM_DATA_PATH} "
+        f"downloading {UPSTREAM_REPO}@{commit_sha[:12]} {data_path} "
         f"({expected_size:,} bytes)"
     )
-    raw = http_get(url, max_bytes=MAX_CANDIDATE_BYTES, timeout=120)
-    if len(raw) != expected_size:
+    downloaded = http_get(url, max_bytes=MAX_CANDIDATE_BYTES, timeout=120)
+    if len(downloaded) != expected_size:
         raise SyncError(
-            f"movies.json size mismatch: downloaded {len(raw)}, tree says {expected_size}"
+            f"{data_path} size mismatch: downloaded {len(downloaded)}, "
+            f"tree says {expected_size}"
         )
-    actual_blob = git_blob_sha1(raw)
+    actual_blob = git_blob_sha1(downloaded)
     if actual_blob != data_entry.get("sha"):
         raise SyncError(
-            "movies.json does not match the pinned commit blob "
+            f"{data_path} does not match the pinned commit blob "
             f"(got {actual_blob}, expected {data_entry.get('sha')})"
         )
+    if data_path.endswith(".gz"):
+        raw = decompress_gzip_bounded(downloaded, data_path)
+        log(f"verified gzip blob; decompressed snapshot is {len(raw):,} bytes")
+    else:
+        raw = downloaded
     return {
         "commit": commit_sha,
         "commit_date": commit_date,
+        "data_path": data_path,
         "raw": raw,
         "files": files,
     }
