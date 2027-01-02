@@ -2,9 +2,10 @@
 """Sync the LTX catalogue from msinc1228/my-ltx-hub and rebuild our runtime.
 
 The upstream snapshot is fetched from a pinned GitHub commit (not a mutable
-branch URL) and checked against its Git blob hash before it can replace
-data/movies.json. New local cover files referenced by the snapshot are fetched
-from the same commit and verified the same way.
+branch URL) and checked against its Git blob hash before it can replace our
+tracked data/movies.json.gz. The canonical import stays gzip-compressed so it
+does not exceed Cloudflare Pages' per-asset limit; the browser-facing runtime
+is rebuilt separately. New local covers are verified the same way.
 """
 from __future__ import annotations
 
@@ -27,7 +28,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CANONICAL = ROOT / "data" / "movies.json"
+CANONICAL = ROOT / "data" / "movies.json.gz"
+LEGACY_CANONICAL = ROOT / "data" / "movies.json"
 RUNTIME = ROOT / "data" / "movies.app.json"
 BUILD_SCRIPT = ROOT / "scripts" / "build_app_data.py"
 COVER_DIR = ROOT / "img" / "pack" / "covers"
@@ -440,6 +442,17 @@ def atomic_write(target: Path, data: bytes) -> None:
             os.unlink(temporary)
 
 
+def read_local_snapshot() -> bytes:
+    """Read the tracked gzip snapshot, or a legacy raw snapshot while migrating."""
+    if CANONICAL.is_file():
+        return decompress_gzip_bounded(
+            CANONICAL.read_bytes(), "local data/movies.json.gz"
+        )
+    if LEGACY_CANONICAL.is_file():
+        return LEGACY_CANONICAL.read_bytes()
+    raise SyncError("local snapshot is missing (data/movies.json.gz)")
+
+
 def emit_output(name: str, value: object) -> None:
     path = os.environ.get("GITHUB_OUTPUT")
     if path:
@@ -464,7 +477,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     try:
-        current_bytes = CANONICAL.read_bytes()
+        current_bytes = read_local_snapshot()
         current_obj, current = parse_snapshot(current_bytes, "local snapshot")
         upstream = fetch_upstream(token)
         candidate_obj, candidate = parse_snapshot(upstream["raw"], "upstream snapshot")
@@ -525,11 +538,19 @@ def main(argv: list[str] | None = None) -> int:
         if new_cover_payloads:
             log(f"wrote {len(new_cover_payloads)} new cover files")
 
+        # Track only a compact, deterministic gzip snapshot. Cloudflare Pages
+        # rejects a single asset above 25 MiB, and the expanded catalogue is now
+        # larger than that. The browser runtime is still emitted uncompressed
+        # by build_app_data.py below; this canonical file is for the workflow.
+        compressed = gzip.compress(upstream["raw"], compresslevel=9, mtime=0)
         if upstream["raw"] != current_bytes:
-            atomic_write(CANONICAL, upstream["raw"])
-            log("updated data/movies.json")
+            log("upstream data changed; refreshing data/movies.json.gz")
         else:
-            log("data/movies.json is already the latest upstream snapshot")
+            log("upstream snapshot already matches; keeping canonical gzip current")
+        atomic_write(CANONICAL, compressed)
+        if LEGACY_CANONICAL.exists():
+            LEGACY_CANONICAL.unlink()
+            log("removed obsolete uncompressed data/movies.json from the working tree")
 
         log("rebuilding data/movies.app.json and data/app/*.json")
         subprocess.run([sys.executable, str(BUILD_SCRIPT)], check=True)

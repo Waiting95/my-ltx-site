@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the compact browser payload from canonical data/movies.json.
+"""Build the compact browser payload from canonical data/movies.json.gz.
 
 The canonical snapshot keeps every field from the upstream dataset. The
 browser does not need upstream-only cache/bookkeeping fields and recomputes
@@ -10,6 +10,7 @@ time. No records or download links are removed.
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
 import math
@@ -19,7 +20,8 @@ import urllib.parse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE = ROOT / "data" / "movies.json"
+SOURCE = ROOT / "data" / "movies.json.gz"
+LEGACY_SOURCE = ROOT / "data" / "movies.json"
 TARGET = ROOT / "data" / "movies.app.json"
 CHUNK_DIR = ROOT / "data" / "app"
 CHUNK_COUNT = 4
@@ -80,7 +82,12 @@ def runtime_cover(url: str) -> str:
 
 
 def build(source: Path) -> tuple[bytes, dict]:
-    obj = json.loads(source.read_text(encoding="utf-8"))
+    if source.suffix == ".gz":
+        with gzip.open(source, "rb") as stream:
+            source_bytes = stream.read()
+    else:
+        source_bytes = source.read_bytes()
+    obj = json.loads(source_bytes.decode("utf-8"))
     items = obj["items"]
     projected = []
     for item in items:
@@ -107,7 +114,7 @@ def build(source: Path) -> tuple[bytes, dict]:
     out["runtime_version"] = hashlib.sha256(fingerprint_input).hexdigest()[:16]
     raw = json.dumps(out, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     stats = {
-        "source_bytes": source.stat().st_size,
+        "source_bytes": len(source_bytes),
         "runtime_bytes": len(raw),
         "items": len(projected),
         "link_entries": count_out,
@@ -120,7 +127,8 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true", help="verify target is up to date without writing")
     args = parser.parse_args()
-    raw, stats = build(SOURCE)
+    source = SOURCE if SOURCE.exists() else LEGACY_SOURCE
+    raw, stats = build(source)
     print(json.dumps(stats, ensure_ascii=False))
     if args.check:
         if not TARGET.exists() or TARGET.read_bytes() != raw:
