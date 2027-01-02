@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>作品详情 · Jasna-LTX 资源库</title>
+<meta name="description" content="查看 LTX 作品详情、完整封面、评分、演员、片商、影片标签和资源链接。">
+<meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
+<meta name="googlebot" content="noindex, nofollow">
+<meta name="rating" content="adult">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0f1013">
+<meta name="ltx-app" content="ltx-115">
+<link rel="stylesheet" href="/css/detail.css?v=1">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="/" aria-label="Jasna-LTX 资源库首页"><span class="mark">Jasna-LTX</span><small>资源库</small></a>
+  <form class="searchbox" action="/" method="get" role="search">
+    <span aria-hidden="true">⌕</span>
+    <input id="siteSearch" name="q" type="search" autocomplete="off" placeholder="搜索番号 / 标题 / 女优 / 片商 / 分类" aria-label="搜索作品">
+  </form>
+  <nav class="nav" aria-label="站内导航"><a href="/">全部作品</a><a href="/#want">想看</a><a href="/">返回资源库</a></nav>
+</header>
+
+<main class="page">
+  <div class="backline">
+    <a id="backLink" class="back" href="/">← 返回资源库</a>
+    <span id="crumb" class="crumb">作品详情</span>
+  </div>
+
+  <div id="loading" class="loading" aria-live="polite" aria-label="正在读取作品数据">
+    <div class="skeleton cover-skeleton"></div>
+    <div class="skeleton info-skeleton"><i></i><i></i><i></i><i></i><i></i></div>
+  </div>
+
+  <section id="error" class="error" hidden>
+    <div class="error-mark" aria-hidden="true">404</div>
+    <h1 id="errorTitle">没有找到这部作品</h1>
+    <p id="errorText">它可能已从当前数据快照中移除，或链接里的番号写错了。</p>
+    <a class="btn primary" href="/">返回资源库</a>
+  </section>
+
+  <article id="detail" hidden></article>
+</main>
+
+<dialog id="gate" class="gate" aria-labelledby="gate-title" aria-describedby="gate-body">
+  <div class="gate-card">
+    <h2 id="gate-title">免责声明</h2>
+    <div id="gate-body">
+      <p class="gate-warn">本站包含成人内容，仅限年满 18 周岁的用户访问。</p>
+      <ol>
+        <li>如果你未满 18 周岁，或所在地区的法律禁止浏览此类内容，请立即离开。</li>
+        <li>本站不存储任何视频文件。作品信息、封面和截图来自互联网公开页面，下载链接来自网友分享。</li>
+        <li>作品版权归原作者及版权方所有，本站内容仅供个人学习交流，请勿用于商业用途。</li>
+        <li>使用本站链接产生的一切后果由使用者自行承担。</li>
+        <li>权利人如认为内容侵犯合法权益，核实后将及时删除。</li>
+      </ol>
+    </div>
+    <div class="gate-actions">
+      <button id="gateAgree" class="btn primary" type="button" autofocus>我已满 18 岁，同意并进入</button>
+      <button id="gateLeave" class="btn" type="button">离开</button>
+    </div>
+  </div>
+</dialog>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<noscript><p class="noscript">需要启用 JavaScript 才能读取作品详情。</p></noscript>
+<script src="/js/detail.js?v=1" defer></script>
+</body>
+</html>

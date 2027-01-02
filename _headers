@@ -2,6 +2,12 @@
 /data/*
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 
+/detail.html
+  Cache-Control: public, max-age=0, must-revalidate
+
+/movie/*
+  Cache-Control: public, max-age=0, must-revalidate
+
 /*.js
   Cache-Control: public, max-age=604800
 
